@@ -22,6 +22,24 @@ public enum MnemonicLanguageType: Codable, Equatable {
             return String.chineseMnemonics
         }
     }
+
+    /// word → index lookup table for this language's wordlist.
+    func wordIndices() -> [String: Int] {
+        switch self {
+        case .english:
+            return Self.englishWordIndices
+        case .chinese:
+            return Self.chineseWordIndices
+        }
+    }
+
+    private static let englishWordIndices: [String: Int] = Dictionary(
+        uniqueKeysWithValues: String.englishMnemonics.enumerated().map { ($1, $0) }
+    )
+
+    private static let chineseWordIndices: [String: Int] = Dictionary(
+        uniqueKeysWithValues: String.chineseMnemonics.enumerated().map { ($1, $0) }
+    )
 }
 
 public enum MnemonicError: Error {
@@ -63,30 +81,82 @@ public enum Mnemonic {
     ///   - `MnemonicError.invalidBitString` when the resulting bitstring generates an invalid word index
     public static func mnemonicString(from hexString: String, language: MnemonicLanguageType = .english) throws -> String {
         guard let seedData = hexString.mnemonicData() else { throw MnemonicError.invalidHexstring }
-        let hashData = SHA256.hash(data: seedData)
-        let checkSum = hashData.bytes.toBitArray()
-        var seedBits = seedData.toBitArray()
+        return try mnemonicString(from: [UInt8](seedData), language: language)
+    }
 
-        for i in 0 ..< seedBits.count / 32 {
-            seedBits.append(checkSum[i])
-        }
+    /// Generate a mnemonic from the given entropy bytes in the given language.
+    ///
+    /// Unlike `mnemonicString(from:language:)` taking a hex string, this overload never
+    /// round-trips the entropy through `String` instances, so callers can zero their
+    /// entropy buffer after the call.
+    ///
+    /// - Parameters:
+    ///   - entropy: The entropy bytes to encode. The length in bits must be a multiple of 32.
+    ///   - language: The language to use. Default is english.
+    /// - Returns: the mnemonic string
+    /// - Throws:
+    ///   - `MnemonicError.invalidInput` if the entropy length is not a multiple of 32 bits
+    public static func mnemonicString(from entropy: [UInt8], language: MnemonicLanguageType = .english) throws -> String {
+        var indices = try wordIndices(fromEntropy: entropy)
+        defer { indices.zeroize() }
 
         let words = language.words()
+        return indices.map { words[$0] }.joined(separator: " ")
+    }
 
-        let mnemonicCount = seedBits.count / 11
-        var mnemonic = [String]()
-        for i in 0 ..< mnemonicCount {
-            let length = 11
-            let startIndex = i * length
-            let subArray = seedBits[startIndex ..< startIndex + length]
-            let subString = subArray.joined(separator: "")
+    /// Generate a mnemonic from the given entropy bytes as UTF-8 bytes in the given language.
+    ///
+    /// The returned buffer is owned by the caller, who is responsible for zeroing it
+    /// (all internal copies are scrubbed before this function returns).
+    ///
+    /// - Parameters:
+    ///   - entropy: The entropy bytes to encode. The length in bits must be a multiple of 32.
+    ///   - language: The language to use. Default is english.
+    /// - Returns: the UTF-8 encoded mnemonic phrase, words separated by a single space
+    /// - Throws:
+    ///   - `MnemonicError.invalidInput` if the entropy length is not a multiple of 32 bits
+    public static func mnemonicBytes(from entropy: [UInt8], language: MnemonicLanguageType = .english) throws -> [UInt8] {
+        var indices = try wordIndices(fromEntropy: entropy)
+        defer { indices.zeroize() }
 
-            guard let index = Int(subString, radix: 2) else {
-                throw MnemonicError.invalidBitString
+        let words = language.words()
+        var phrase = [UInt8]()
+        phrase.reserveCapacity(indices.count * 9)
+        for (position, index) in indices.enumerated() {
+            if position > 0 {
+                phrase.append(0x20) // " "
             }
-            mnemonic.append(words[index])
+            phrase.append(contentsOf: words[index].utf8)
         }
-        return mnemonic.joined(separator: " ")
+        return phrase
+    }
+
+    /// Encode entropy bytes plus their BIP-39 checksum into wordlist indices.
+    ///
+    /// The caller is responsible for zeroing the returned array.
+    private static func wordIndices(fromEntropy entropy: [UInt8]) throws -> [Int] {
+        guard !entropy.isEmpty, entropy.count % 4 == 0 else {
+            throw MnemonicError.invalidInput
+        }
+
+        let entropyBits = entropy.count * 8
+        let checksumBits = entropyBits / 32
+        let totalBits = entropyBits + checksumBits
+        var hashBytes = SHA256.hash(data: entropy).bytes
+        defer { hashBytes.zeroize() }
+
+        var indices = [Int](repeating: 0, count: totalBits / 11)
+        for bitIndex in 0 ..< totalBits {
+            let bit: Int
+            if bitIndex < entropyBits {
+                bit = Int((entropy[bitIndex / 8] >> (7 - bitIndex % 8)) & 1)
+            } else {
+                let checksumBit = bitIndex - entropyBits
+                bit = Int((hashBytes[checksumBit / 8] >> (7 - checksumBit % 8)) & 1)
+            }
+            indices[bitIndex / 11] = (indices[bitIndex / 11] << 1) | bit
+        }
+        return indices
     }
 
     /// Generate a deterministic seed string from a Mnemonic String.
@@ -126,20 +196,82 @@ public enum Mnemonic {
 
         try self.validate(mnemonic: normalizedMnemonic)
 
-        let normalizedData = try self.normalizedString(normalizedMnemonic)
-        let saltData = try self.normalizedString("mnemonic" + passphrase)
-        let passwordBytes = normalizedData.map { Int8(bitPattern: $0) }
+        var normalizedData = try self.normalizedString(normalizedMnemonic)
+        var saltData = try self.normalizedString("mnemonic" + passphrase)
+        var passwordBytes = normalizedData.map { Int8(bitPattern: $0) }
+        var saltBytes = [UInt8](saltData)
+        defer {
+            normalizedData.zeroize()
+            saltData.zeroize()
+            passwordBytes.zeroize()
+            saltBytes.zeroize()
+        }
 
         do {
             let bytes =
-            try PKCS5.PBKDF2SHA512(password: passwordBytes, salt: [UInt8](saltData), iterations: iterations)
+            try PKCS5.PBKDF2SHA512(password: passwordBytes, salt: saltBytes, iterations: iterations)
             return bytes
         } catch {
             throw MnemonicError.invalidInput
         }
     }
 
+    /// Generate deterministic seed bytes from a UTF-8 encoded mnemonic phrase.
+    ///
+    /// Byte-oriented counterpart of `deterministicSeedBytes(from:iterations:passphrase:language:)`
+    /// taking a `String`: the phrase never round-trips through `String` instances, so a
+    /// caller holding a phrase as scrubbable bytes (e.g. from
+    /// `generateMnemonicBytes(wordCount:language:)`) can derive the seed and zero
+    /// everything afterwards. All internal copies are scrubbed before this function
+    /// returns.
+    ///
+    /// - Parameters:
+    ///   - mnemonic: The UTF-8 encoded mnemonic phrase, words separated by a single space.
+    ///     Leading and trailing ASCII whitespace is ignored.
+    ///   - iterations: The iterations to perform in the PBKDF2 algorithm. Default is 2048.
+    ///   - passphrase: An optional UTF-8 encoded passphrase. Default is empty.
+    ///   - language: The language to use. Default is english.
+    /// - Returns: a byte array representing the deterministic seed bytes
+    /// - Throws: `MnemonicError.checksumError` if checksum fails, `MnemonicError.invalidInput` if received input is invalid
+    public static func deterministicSeedBytes(
+        from mnemonic: [UInt8],
+        iterations: Int = 2_048,
+        passphrase: [UInt8] = [],
+        language: MnemonicLanguageType = .english
+    ) throws -> [UInt8] {
+        // trim ASCII whitespace and newlines
+        let isWhitespace: (UInt8) -> Bool = { $0 == 0x20 || $0 == 0x09 || $0 == 0x0a || $0 == 0x0d }
+        var trimmed = [UInt8](mnemonic.drop(while: isWhitespace).reversed().drop(while: isWhitespace).reversed())
+        defer { trimmed.zeroize() }
+
+        // The components are transient single-word `String`s from the public wordlists;
+        // the secret — their order — stays in scrubbable buffers only.
+        let components = trimmed
+            .split(separator: 0x20, omittingEmptySubsequences: false)
+            .map { String(decoding: $0, as: UTF8.self) }
+
+        try self.validate(mnemonicComponents: components)
+
+        var passwordBytes = trimmed.map { Int8(bitPattern: $0) }
+        var saltBytes = [UInt8]("mnemonic".utf8) + passphrase
+        defer {
+            passwordBytes.zeroize()
+            saltBytes.zeroize()
+        }
+
+        do {
+            return try PKCS5.PBKDF2SHA512(password: passwordBytes, salt: saltBytes, iterations: iterations)
+        } catch {
+            throw MnemonicError.invalidInput
+        }
+    }
+
     /// Generate a mnemonic of the given strength and given language.
+    ///
+    /// - Note: The returned `String` cannot be scrubbed from memory. Prefer
+    ///   `generateMnemonic(wordCount:language:)`, and where the phrase itself must be
+    ///   scrubbable, `generateMnemonicBytes(wordCount:language:)` or
+    ///   `withGeneratedMnemonic(wordCount:language:_:)`.
     ///
     /// - Parameters:
     ///   - strength: The strength to use. This must be a multiple of 32.
@@ -150,22 +282,110 @@ public enum Mnemonic {
     ///  - `MnemonicError.entropyCreationFailed` if random bytes created for entropy fails
     ///  - `MnemonicError.InvalidHexString`  when an invalid string is given
     ///  - `MnemonicError.invalidBitString` when the resulting bitstring generates an invalid word index
+    @available(*, deprecated, message: "Use generateMnemonic(wordCount:language:) instead; it only accepts BIP-39 valid strengths.")
     public static func generateMnemonic(
         strength: Int,
         language: MnemonicLanguageType = .english
     ) throws -> String {
-        guard strength % 32 == 0 else {
+        try generateMnemonic(bitStrength: strength, language: language)
+    }
+
+    /// Non-deprecated core of `generateMnemonic(strength:language:)`, kept for the
+    /// deprecated public API and `MnemonicInteractor`'s default closures.
+    static func generateMnemonic(
+        bitStrength: Int,
+        language: MnemonicLanguageType = .english
+    ) throws -> String {
+        guard bitStrength % 32 == 0 else {
             throw MnemonicError.invalidInput
         }
 
-        let count = strength / 8
-        var bytes = [UInt8](repeating: 0, count: count)
+        var entropy = try secureEntropy(byteCount: bitStrength / 8)
+        defer { entropy.zeroize() }
 
-        guard SecRandomCopyBytes(kSecRandomDefault, count, &bytes) == errSecSuccess else {
+        return try mnemonicString(from: entropy, language: language)
+    }
+
+    /// Generate a mnemonic phrase of the given word count and language.
+    ///
+    /// - Note: The returned `String` cannot be scrubbed from memory. Where the phrase
+    ///   itself must be scrubbable, use `generateMnemonicBytes(wordCount:language:)` or
+    ///   `withGeneratedMnemonic(wordCount:language:_:)` instead.
+    ///
+    /// - Parameters:
+    ///   - wordCount: The number of words the phrase will have, determining its strength.
+    ///   - language: The language to use. Default is english.
+    /// - Returns: the random mnemonic phrase
+    /// - Throws:
+    ///  - `MnemonicError.entropyCreationFailed` if random bytes created for entropy fails
+    public static func generateMnemonic(
+        wordCount: WordCount,
+        language: MnemonicLanguageType = .english
+    ) throws -> String {
+        var entropy = try secureEntropy(byteCount: wordCount.bitLength / 8)
+        defer { entropy.zeroize() }
+
+        return try mnemonicString(from: entropy, language: language)
+    }
+
+    /// Generate a mnemonic phrase of the given word count and language, as UTF-8 bytes.
+    ///
+    /// The returned buffer is owned by the caller, who is responsible for zeroing it;
+    /// all internal copies of the entropy and the phrase are scrubbed before this
+    /// function returns.
+    ///
+    /// - Parameters:
+    ///   - wordCount: The number of words the phrase will have, determining its strength.
+    ///   - language: The language to use. Default is english.
+    /// - Returns: the UTF-8 encoded random mnemonic phrase, words separated by a single space
+    /// - Throws:
+    ///  - `MnemonicError.entropyCreationFailed` if random bytes created for entropy fails
+    public static func generateMnemonicBytes(
+        wordCount: WordCount,
+        language: MnemonicLanguageType = .english
+    ) throws -> [UInt8] {
+        var entropy = try secureEntropy(byteCount: wordCount.bitLength / 8)
+        defer { entropy.zeroize() }
+
+        return try mnemonicBytes(from: entropy, language: language)
+    }
+
+    /// Generate a mnemonic phrase and pass it to `body` as a raw UTF-8 buffer whose
+    /// lifetime is limited to the closure call; the buffer is scrubbed with `memset_s`
+    /// before this function returns.
+    ///
+    /// This is the strongest form of scrubbing this library can offer: the phrase never
+    /// escapes into caller-owned storage unless `body` copies it out.
+    ///
+    /// - Parameters:
+    ///   - wordCount: The number of words the phrase will have, determining its strength.
+    ///   - language: The language to use. Default is english.
+    ///   - body: A closure receiving the UTF-8 encoded phrase, words separated by a single space.
+    /// - Returns: the value returned by `body`
+    /// - Throws:
+    ///  - `MnemonicError.entropyCreationFailed` if random bytes created for entropy fails
+    ///  - any error thrown by `body`
+    public static func withGeneratedMnemonic<T>(
+        wordCount: WordCount,
+        language: MnemonicLanguageType = .english,
+        _ body: (UnsafeBufferPointer<UInt8>) throws -> T
+    ) throws -> T {
+        var phrase = try generateMnemonicBytes(wordCount: wordCount, language: language)
+        defer { phrase.zeroize() }
+
+        return try phrase.withUnsafeBufferPointer(body)
+    }
+
+    /// Fill a fresh buffer with entropy from the system CSPRNG.
+    ///
+    /// The caller is responsible for zeroing the returned array.
+    private static func secureEntropy(byteCount: Int) throws -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: byteCount)
+
+        guard SecRandomCopyBytes(kSecRandomDefault, byteCount, &bytes) == errSecSuccess else {
             throw MnemonicError.entropyCreationFailed
         }
-
-        return try mnemonicString(from: bytes.hexString, language: language)
+        return bytes
     }
 
     /// Validate that the given string is a valid mnemonic phrase according to BIP-39
@@ -177,7 +397,10 @@ public enum Mnemonic {
     ///  - `MnemonicError.unsupportedLanguage` if the given phrase language isn't supported or couldn't be infered
     ///  - `throw MnemonicError.checksumError` if the given phrase has an invalid checksum
     public static func validate(mnemonic: String) throws {
-        let mnemonicComponents = mnemonic.components(separatedBy: " ")
+        try validate(mnemonicComponents: mnemonic.components(separatedBy: " "))
+    }
+
+    static func validate(mnemonicComponents: [String]) throws {
         guard !mnemonicComponents.isEmpty else {
             throw MnemonicError.wrongWordCount
         }
@@ -188,42 +411,52 @@ public enum Mnemonic {
 
         // determine the language of the seed or fail
         let language = try determineLanguage(from: mnemonicComponents)
-        let vocabulary = language.words()
+        let vocabulary = language.wordIndices()
 
         // generate indices array
-        var seedBits = ""
+        var indices = [Int]()
+        indices.reserveCapacity(mnemonicComponents.count)
+        defer { indices.zeroize() }
+
         for word in mnemonicComponents {
-            guard let indexInVocabulary = vocabulary.firstIndex(of: word) else {
+            guard let indexInVocabulary = vocabulary[word] else {
                 throw MnemonicError.invalidWord(word: word)
             }
 
-            let binaryString = String(indexInVocabulary, radix: 2).pad(toSize: 11)
-
-            seedBits.append(contentsOf: binaryString)
+            indices.append(indexInVocabulary)
         }
 
-        let checksumLength = mnemonicComponents.count / 3
-
-        guard checksumLength == wordCount.checksumLength else {
+        guard checksumIsValid(indices: indices, checksumBits: wordCount.checksumLength) else {
             throw MnemonicError.checksumError
         }
+    }
 
-        let dataBitsLength = seedBits.count - checksumLength
+    /// Recompute the SHA256-based checksum encoded in the trailing bits of a phrase's
+    /// word indices and compare it against the encoded one.
+    private static func checksumIsValid(indices: [Int], checksumBits: Int) -> Bool {
+        let totalBits = indices.count * 11
+        let entropyBits = totalBits - checksumBits
 
-        let dataBits = String(seedBits.prefix(dataBitsLength))
-        let checksumBits = String(seedBits.suffix(checksumLength))
+        var entropy = [UInt8](repeating: 0, count: entropyBits / 8)
+        defer { entropy.zeroize() }
 
-        guard let dataBytes = dataBits.bitStringToBytes() else {
-            throw MnemonicError.checksumError
+        for bitIndex in 0 ..< entropyBits where (indices[bitIndex / 11] >> (10 - bitIndex % 11)) & 1 == 1 {
+            entropy[bitIndex / 8] |= 1 << (7 - bitIndex % 8)
         }
 
-        let hash = SHA256.hash(data: dataBytes)
-        let hashBits = hash.bytes.toBitArray().joined(separator: "").prefix(checksumLength)
+        var hashBytes = SHA256.hash(data: entropy).bytes
+        defer { hashBytes.zeroize() }
 
-        guard hashBits == checksumBits else {
-            throw MnemonicError.checksumError
+        for checksumBit in 0 ..< checksumBits {
+            let bitIndex = entropyBits + checksumBit
+            let encoded = (indices[bitIndex / 11] >> (10 - bitIndex % 11)) & 1
+            let computed = Int((hashBytes[checksumBit / 8] >> (7 - checksumBit % 8)) & 1)
+
+            guard encoded == computed else {
+                return false
+            }
         }
-
+        return true
     }
 
     public static func determineLanguage(from mnemonicWords: [String]) throws -> MnemonicLanguageType {
@@ -231,9 +464,9 @@ public enum Mnemonic {
             throw MnemonicError.wrongWordCount
         }
 
-        if String.englishMnemonics.contains(mnemonicWords[0]) {
+        if MnemonicLanguageType.english.wordIndices()[mnemonicWords[0]] != nil {
             return .english
-        } else if String.chineseMnemonics.contains(mnemonicWords[0]) {
+        } else if MnemonicLanguageType.chinese.wordIndices()[mnemonicWords[0]] != nil {
             return .chinese
         } else {
             throw MnemonicError.unsupportedLanguage

@@ -8,17 +8,27 @@ Key-material hygiene release. No behavior change for valid BIP-39 input.
   can zero their buffers: `Mnemonic.mnemonicString(from: [UInt8], ...)`,
   `Mnemonic.mnemonicBytes(from:language:)`, `Mnemonic.generateMnemonicBytes(wordCount:language:)`
   and `Mnemonic.deterministicSeedBytes(from: [UInt8], iterations:passphrase:language:)`.
+  The entropy overloads accept only the lengths BIP-39 allows (16 to 32 bytes, in steps
+  of 4) and throw `MnemonicError.invalidInput` otherwise. The seed overload resolves
+  each word straight from the caller's buffer, so no `String` or array ever holds the
+  phrase in order.
 - `Mnemonic.withGeneratedMnemonic(wordCount:language:_:)`: closure-scoped generation;
   the phrase buffer is scrubbed with `memset_s` when the closure returns.
 
 ## Changed
 - `generateMnemonic(strength:)` scrubs its entropy buffer after encoding.
 - `validate(mnemonic:)` and `deterministicSeedBytes(from:)` now use integer bit
-  operations and dictionary word lookups instead of `String` bit arrays; intermediate
-  buffers holding key material are scrubbed. Word lookup is also ~2000x faster.
+  operations and dictionary word lookups instead of `String` bit arrays, and scrub the
+  byte buffers they derive (entropy, word indices, hashes, password and salt). Word
+  lookup is also ~2000x faster. The `String` copies these `String`-taking functions
+  make of their input (the trimmed phrase, its words, the salt) cannot be scrubbed;
+  use the `[UInt8]` overloads where that matters.
 - Hex input to `mnemonicString(from:)` whose length is not a multiple of 8 hex digits
   (32 entropy bits) now throws `MnemonicError.invalidInput` instead of producing
   degenerate, non-BIP-39 output.
+- Hex input to `mnemonicString(from:)` longer than 1024 bytes of entropy, and
+  `generateMnemonic(strength:)` with a strength outside 32...8192 bits, now throw
+  `MnemonicError.invalidInput` instead of crashing.
 
 ## Deprecated
 - `generateMnemonic(strength:language:)` in favor of `generateMnemonic(wordCount:language:)`.

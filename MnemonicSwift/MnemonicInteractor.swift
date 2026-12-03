@@ -156,13 +156,10 @@ public struct MnemonicInteractor {
             Int,
             MnemonicLanguageType
         ) throws -> String = { strength, language in
-            // deprecation warning expected: this default mirrors the deprecated
-            // strength-based API until it is removed in the next major release
-            try Mnemonic.generateMnemonic(strength: strength, language: language)
+            try Mnemonic.generateMnemonic(bitStrength: strength, language: language)
         },
         generateEnglishMnemonic: @escaping (Int) throws -> String = { strength in
-            // deprecation warning expected: see above
-            try Mnemonic.generateMnemonic(strength: strength)
+            try Mnemonic.generateMnemonic(bitStrength: strength)
         },
         validate: @escaping (String) throws -> Void = { mnemonic in
             try Mnemonic.validate(mnemonic: mnemonic)

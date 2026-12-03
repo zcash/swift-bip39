@@ -33,6 +33,34 @@ class MnemonicSwiftTests: XCTestCase {
         }
     }
 
+    /// Test that the byte-based overload produces the same mnemonics as the hex-based one on the BIP-39 vectors.
+    func testGenerateMnemonicFromBytes() throws {
+        guard let vectors = MnemonicSwiftTests.dictionaryFromTestInputFile(),
+              let testCases = vectors[englishTestCases] as? [[String]] else {
+                  XCTFail("Failed to parse input file.")
+                  return
+              }
+
+        for testCase in testCases {
+            let expectedMnemonicString = testCase[mnenomicStringIndex]
+            let hexRepresentation = testCase[hexRepresentationIndex]
+            guard let entropy = hexRepresentation.mnemonicData() else {
+                XCTFail("Failed to decode hex representation: \(hexRepresentation)")
+                return
+            }
+            let mnemonicString = try Mnemonic.mnemonicString(from: [UInt8](entropy))
+
+            XCTAssertEqual(mnemonicString, expectedMnemonicString)
+        }
+    }
+
+    /// Test that the byte-based overload rejects entropy whose bit length is not a multiple of 32.
+    func testGenerateMnemonicFromBytesInvalidLength() {
+        XCTAssertThrowsError(try Mnemonic.mnemonicString(from: []))
+        XCTAssertThrowsError(try Mnemonic.mnemonicString(from: [UInt8](repeating: 0, count: 3)))
+        XCTAssertThrowsError(try Mnemonic.mnemonicString(from: [UInt8](repeating: 0, count: 17)))
+    }
+
     /// Test that MnemonicSwift can generate deterministic seed strings strings without a passphrase.
     func testGenerateDeterministicSeedStringWithPassphrase() throws {
         guard let vectors = MnemonicSwiftTests.dictionaryFromTestInputFile(),
@@ -45,10 +73,122 @@ class MnemonicSwiftTests: XCTestCase {
             let mnemonicString = testCase[mnenomicStringIndex]
             let expectedDeterministicSeedString = testCase[deterministicSeedStringIndex]
 
-            XCTAssertNoThrow({
-                let deterministicSeedString: String = try Mnemonic.deterministicSeedString(from: mnemonicString, passphrase: self.passphrase)
-                XCTAssertEqual(deterministicSeedString, expectedDeterministicSeedString)
-            })
+            let deterministicSeedString = try Mnemonic.deterministicSeedString(from: mnemonicString, passphrase: self.passphrase)
+            XCTAssertEqual(deterministicSeedString, expectedDeterministicSeedString)
+        }
+    }
+
+    /// Test that the byte-based seed derivation matches the String-based one on the BIP-39 vectors.
+    func testDeterministicSeedBytesFromPhraseBytes() throws {
+        guard let vectors = MnemonicSwiftTests.dictionaryFromTestInputFile(),
+              let testCases = vectors[englishTestCases] as? [[String]] else {
+                  XCTFail("Failed to parse input file.")
+                  return
+              }
+
+        for testCase in testCases {
+            let mnemonicString = testCase[mnenomicStringIndex]
+            let expectedDeterministicSeedString = testCase[deterministicSeedStringIndex]
+
+            let seedBytes = try Mnemonic.deterministicSeedBytes(
+                from: [UInt8](mnemonicString.utf8),
+                passphrase: [UInt8](self.passphrase.utf8)
+            )
+            XCTAssertEqual(seedBytes.hexString, expectedDeterministicSeedString)
+        }
+    }
+
+    /// Test that the byte-based seed derivation rejects invalid phrases.
+    func testDeterministicSeedBytesFromPhraseBytesInvalid() {
+        XCTAssertThrowsError(try Mnemonic.deterministicSeedBytes(from: [UInt8]()))
+        XCTAssertThrowsError(
+            try Mnemonic.deterministicSeedBytes(from: [UInt8]("pear peasant pelican pen".utf8))
+        )
+    }
+
+    /// The public byte overloads accept only the entropy lengths BIP-39 allows.
+    func testByteOverloadsAcceptOnlyBIP39EntropyLengths() throws {
+        for byteCount in stride(from: 16, through: 32, by: 4) {
+            let entropy = [UInt8](repeating: 0xa5, count: byteCount)
+            let phrase = try Mnemonic.mnemonicString(from: entropy)
+            XCTAssertEqual(phrase.components(separatedBy: " ").count, byteCount * 3 / 4)
+            XCTAssertNoThrow(try Mnemonic.validate(mnemonic: phrase))
+            XCTAssertEqual(String(decoding: try Mnemonic.mnemonicBytes(from: entropy), as: UTF8.self), phrase)
+        }
+
+        for byteCount in [0, 4, 8, 12, 15, 17, 36, 1_024, 1_028] {
+            let entropy = [UInt8](repeating: 0xa5, count: byteCount)
+            XCTAssertThrowsError(try Mnemonic.mnemonicString(from: entropy), "\(byteCount) bytes") { error in
+                XCTAssertEqual("\(error)", "\(MnemonicError.invalidInput)")
+            }
+            XCTAssertThrowsError(try Mnemonic.mnemonicBytes(from: entropy), "\(byteCount) bytes") { error in
+                XCTAssertEqual("\(error)", "\(MnemonicError.invalidInput)")
+            }
+        }
+    }
+
+    /// The legacy hex and strength paths keep their loose length rule, but throw
+    /// instead of reading past the SHA-256 digest above 1024 bytes of entropy.
+    func testLegacyPathsThrowAboveMaximumEntropyLength() throws {
+        let maxHex = String(repeating: "a5", count: 1_024)
+        XCTAssertEqual(try Mnemonic.mnemonicString(from: maxHex).components(separatedBy: " ").count, 768)
+        XCTAssertEqual(try Mnemonic.mnemonicString(from: "a5a5a5a5").components(separatedBy: " ").count, 3)
+
+        XCTAssertThrowsError(try Mnemonic.mnemonicString(from: String(repeating: "a5", count: 1_028))) { error in
+            XCTAssertEqual("\(error)", "\(MnemonicError.invalidInput)")
+        }
+
+        XCTAssertNoThrow(try Mnemonic.generateMnemonic(bitStrength: 8_192))
+        for strength in [0, -32, 8_224] {
+            XCTAssertThrowsError(try Mnemonic.generateMnemonic(bitStrength: strength), "strength \(strength)") { error in
+                XCTAssertEqual("\(error)", "\(MnemonicError.invalidInput)")
+            }
+        }
+    }
+
+    /// The byte-level validator performs the same checks in the same order as the
+    /// String one, so both throw the same error for the same phrase.
+    func testDeterministicSeedBytesErrorParityWithStringPath() {
+        let valid = "legal winner thank year wave sausage worth useful legal winner thank yellow"
+        let phrases = [
+            "",
+            " ",
+            "legal",
+            "legal winner thank year wave sausage worth useful legal winner thank",
+            "xyzzy winner thank year wave sausage worth useful legal winner thank yellow",
+            "legal winner thank year wave xyzzy worth useful legal winner thank yellow",
+            "legal winner thank year wave sausage worth useful legal winner thank Yellow",
+            "legal winner thank year wave  sausage worth useful legal winner thank",
+            "legal winner thank year wave sausage worth useful legal winner thank legal",
+            "legal winner thank year wave sausage worth useful legal winner yellow thank",
+            "式 扬 它 锦 亦 桥 晋 尼 登 串 焦 五 溶 寿 沿 能 妹 少 旅 冬 乳 承",
+            "legal 扬 thank year wave sausage worth useful legal winner thank yellow"
+        ]
+
+        for phrase in phrases {
+            var stringError: Error?
+            var bytesError: Error?
+            XCTAssertThrowsError(try Mnemonic.deterministicSeedBytes(from: phrase), phrase) { stringError = $0 }
+            XCTAssertThrowsError(try Mnemonic.deterministicSeedBytes(from: [UInt8](phrase.utf8)), phrase) { bytesError = $0 }
+            XCTAssertEqual(stringError.map { "\($0)" }, bytesError.map { "\($0)" }, phrase)
+        }
+
+        XCTAssertEqual(
+            try Mnemonic.deterministicSeedBytes(from: [UInt8](("\n " + valid + " \t").utf8)),
+            try Mnemonic.deterministicSeedBytes(from: valid)
+        )
+    }
+
+    /// The byte path resolves Chinese words (multi-byte UTF-8) like the String path.
+    func testDeterministicSeedBytesFromPhraseBytesChinese() throws {
+        for wordCount: WordCount in [.twelve, .twentFour] {
+            let phraseBytes = try Mnemonic.generateMnemonicBytes(wordCount: wordCount, language: .chinese)
+            let phrase = String(decoding: phraseBytes, as: UTF8.self)
+
+            XCTAssertEqual(
+                try Mnemonic.deterministicSeedBytes(from: phraseBytes, passphrase: [UInt8]("TREZOR".utf8)),
+                try Mnemonic.deterministicSeedBytes(from: phrase, passphrase: "TREZOR")
+            )
         }
     }
 
@@ -79,44 +219,91 @@ class MnemonicSwiftTests: XCTestCase {
     /// Test mnemonic generation in english.
     func testGenerateMnemonic() {
 
-        XCTAssertNoThrow(try Mnemonic.generateMnemonic(strength: 32))
+        XCTAssertNoThrow(try Mnemonic.generateMnemonic(bitStrength: 32))
     }
 
     /// Prove that functions work in chinese as well.
     func testGenerateMnemonicChinese() {
-        XCTAssertNoThrow(try Mnemonic.generateMnemonic(strength: 32, language: .chinese))
+        XCTAssertNoThrow(try Mnemonic.generateMnemonic(bitStrength: 32, language: .chinese))
     }
 
     /// Test input strengths for mnemonic generation.
     func testMnemonicGenerationStrength() {
 
         XCTAssertNoThrow(try {
-            XCTAssertEqual(try Mnemonic.generateMnemonic(strength: 32).components(separatedBy: " ").count, 3)
+            XCTAssertEqual(try Mnemonic.generateMnemonic(bitStrength: 32).components(separatedBy: " ").count, 3)
         }())
 
         XCTAssertNoThrow(try {
-            XCTAssertEqual(try Mnemonic.generateMnemonic(strength: 64).components(separatedBy: " ").count, 6)
+            XCTAssertEqual(try Mnemonic.generateMnemonic(bitStrength: 64).components(separatedBy: " ").count, 6)
         }())
 
         XCTAssertNoThrow(try {
-            XCTAssertEqual(try Mnemonic.generateMnemonic(strength: 128).components(separatedBy: " ").count, 12)
+            XCTAssertEqual(try Mnemonic.generateMnemonic(bitStrength: 128).components(separatedBy: " ").count, 12)
         }())
 
         XCTAssertNoThrow(try {
-            XCTAssertEqual(try Mnemonic.generateMnemonic(strength: 160).components(separatedBy: " ").count, 15)
+            XCTAssertEqual(try Mnemonic.generateMnemonic(bitStrength: 160).components(separatedBy: " ").count, 15)
         }())
 
         XCTAssertNoThrow(try {
-            XCTAssertEqual(try Mnemonic.generateMnemonic(strength: 192).components(separatedBy: " ").count, 18)
+            XCTAssertEqual(try Mnemonic.generateMnemonic(bitStrength: 192).components(separatedBy: " ").count, 18)
         }())
 
         XCTAssertNoThrow(try {
-            XCTAssertEqual(try Mnemonic.generateMnemonic(strength: 224).components(separatedBy: " ").count, 21)
+            XCTAssertEqual(try Mnemonic.generateMnemonic(bitStrength: 224).components(separatedBy: " ").count, 21)
         }())
 
         XCTAssertNoThrow(try {
-            XCTAssertEqual(try Mnemonic.generateMnemonic(strength: 256).components(separatedBy: " ").count, 24)
+            XCTAssertEqual(try Mnemonic.generateMnemonic(bitStrength: 256).components(separatedBy: " ").count, 24)
         }())
+    }
+
+    /// Test word-count based mnemonic generation for every supported word count.
+    func testGenerateMnemonicWordCount() throws {
+        let expectations: [(WordCount, Int)] = [
+            (.twelve, 12),
+            (.fifteen, 15),
+            (.eighteen, 18),
+            (.twentyOne, 21),
+            (.twentFour, 24)
+        ]
+
+        for (wordCount, expectedWords) in expectations {
+            let phrase = try Mnemonic.generateMnemonic(wordCount: wordCount)
+            XCTAssertEqual(phrase.components(separatedBy: " ").count, expectedWords)
+            XCTAssertNoThrow(try Mnemonic.validate(mnemonic: phrase))
+        }
+
+        XCTAssertNoThrow(try Mnemonic.generateMnemonic(wordCount: .twelve, language: .chinese))
+    }
+
+    /// Test that byte-based mnemonic generation produces valid phrases.
+    func testGenerateMnemonicBytes() throws {
+        let phraseBytes = try Mnemonic.generateMnemonicBytes(wordCount: .twentFour)
+        let phrase = String(decoding: phraseBytes, as: UTF8.self)
+
+        XCTAssertEqual(phrase.components(separatedBy: " ").count, 24)
+        XCTAssertNoThrow(try Mnemonic.validate(mnemonic: phrase))
+    }
+
+    /// Test the closure-scoped generation variant.
+    func testWithGeneratedMnemonic() throws {
+        let wordCount: Int = try Mnemonic.withGeneratedMnemonic(wordCount: .twelve) { phrase in
+            let phraseString = String(decoding: phrase, as: UTF8.self)
+            try Mnemonic.validate(mnemonic: phraseString)
+            return phraseString.components(separatedBy: " ").count
+        }
+        XCTAssertEqual(wordCount, 12)
+    }
+
+    /// Test that the byte-based phrase encoder matches the String-based one.
+    func testMnemonicBytesMatchesMnemonicString() throws {
+        let entropy = [UInt8](repeating: 0x7f, count: 32)
+        let fromBytes = String(decoding: try Mnemonic.mnemonicBytes(from: entropy), as: UTF8.self)
+        let fromString = try Mnemonic.mnemonicString(from: entropy)
+
+        XCTAssertEqual(fromBytes, fromString)
     }
 
     /// Test valid chinese and english mnemonics are determined to be Invalid.

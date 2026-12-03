@@ -156,10 +156,10 @@ public struct MnemonicInteractor {
             Int,
             MnemonicLanguageType
         ) throws -> String = { strength, language in
-            try Mnemonic.generateMnemonic(strength: strength, language: language)
+            try Mnemonic.generateMnemonic(bitStrength: strength, language: language)
         },
         generateEnglishMnemonic: @escaping (Int) throws -> String = { strength in
-            try Mnemonic.generateMnemonic(strength: strength)
+            try Mnemonic.generateMnemonic(bitStrength: strength)
         },
         validate: @escaping (String) throws -> Void = { mnemonic in
             try Mnemonic.validate(mnemonic: mnemonic)

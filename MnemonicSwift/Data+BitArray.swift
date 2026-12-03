@@ -4,6 +4,7 @@
 import Foundation
 
 public extension UInt8 {
+    @available(*, deprecated, message: "String-based bit arrays are no longer used by MnemonicSwift and will be removed in a future release.")
     func mnemonicBits() -> [String] {
         let totalBitsCount = MemoryLayout<UInt8>.size * 8
 
@@ -22,6 +23,7 @@ public extension UInt8 {
 }
 
 public extension Data {
+    @available(*, deprecated, message: "String-based bit arrays are no longer used by MnemonicSwift and will be removed in a future release.")
     func toBitArray() -> [String] {
         var toReturn = [String]()
         for num in [UInt8](self) {
@@ -31,6 +33,7 @@ public extension Data {
     }
 }
 public extension Array where Element == UInt8 {
+    @available(*, deprecated, message: "String-based bit arrays are no longer used by MnemonicSwift and will be removed in a future release.")
     func toBitArray() -> [String] {
         var toReturn = [String]()
         for num in self {

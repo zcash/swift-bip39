@@ -16,6 +16,8 @@
 		2E2CC2F627AAA1E800D85E2F /* Crypto in Frameworks */ = {isa = PBXBuildFile; productRef = 2E8756192768D702000BBABD /* Crypto */; };
 		2E2CC2F727AAA70300D85E2F /* PKC5.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DDAF3A32408728600EA9427 /* PKC5.swift */; };
 		2E8756142768CFA5000BBABD /* Crypto in Frameworks */ = {isa = PBXBuildFile; productRef = 2E8756132768CFA5000BBABD /* Crypto */; };
+		3F1C8E52A9D04B6E8C215A02 /* Zeroization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F1C8E52A9D04B6E8C215A01 /* Zeroization.swift */; };
+		3F1C8E52A9D04B6E8C215A03 /* Zeroization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F1C8E52A9D04B6E8C215A01 /* Zeroization.swift */; };
 		422A84796316566997821D77 /* vectors.json in Resources */ = {isa = PBXBuildFile; fileRef = C3E5287598681E0527694214 /* vectors.json */; };
 		81D18E658D26212E4D7647D8 /* String+MnemonicData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 256E6CB62D82160ACBA1512E /* String+MnemonicData.swift */; };
 		8DC3D3DA23DBEAD93257DE4F /* MnemonicSwift.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = DC7EE929BD11BA8AB38F9C19 /* MnemonicSwift.framework */; };
@@ -86,6 +88,7 @@
 		1D6F81AB601CF04F3F1E52E3 /* English.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = English.swift; sourceTree = "<group>"; };
 		23F75813C686C37B78DE459E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		256E6CB62D82160ACBA1512E /* String+MnemonicData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "String+MnemonicData.swift"; sourceTree = "<group>"; };
+		3F1C8E52A9D04B6E8C215A01 /* Zeroization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Zeroization.swift; sourceTree = "<group>"; };
 		2E1D078F276CCA0800AD43AB /* MnemonicInteractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MnemonicInteractor.swift; sourceTree = "<group>"; };
 		7DCB97C4881969FDB72C61DB /* MnemonicSwift.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = MnemonicSwift.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		C3E5287598681E0527694214 /* vectors.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = vectors.json; sourceTree = "<group>"; };
@@ -155,6 +158,7 @@
 				12B9024EB02AB18E1F44789A /* Mnemonic.swift */,
 				2E1D078F276CCA0800AD43AB /* MnemonicInteractor.swift */,
 				256E6CB62D82160ACBA1512E /* String+MnemonicData.swift */,
+				3F1C8E52A9D04B6E8C215A01 /* Zeroization.swift */,
 				07836B522CFA5AB2F61C4F9F /* Language */,
 				0DDAF3A32408728600EA9427 /* PKC5.swift */,
 			);
@@ -377,6 +381,7 @@
 				C3A836752BC9FC7C89A398C5 /* Mnemonic.swift in Sources */,
 				0DDAF3A52408728600EA9427 /* PKC5.swift in Sources */,
 				9374718ABBF77ACE41A92B18 /* String+MnemonicData.swift in Sources */,
+				3F1C8E52A9D04B6E8C215A02 /* Zeroization.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -391,6 +396,7 @@
 				2E1D0790276CCA0800AD43AB /* MnemonicInteractor.swift in Sources */,
 				122777029525BA9CC4F9A958 /* Mnemonic.swift in Sources */,
 				81D18E658D26212E4D7647D8 /* String+MnemonicData.swift in Sources */,
+				3F1C8E52A9D04B6E8C215A03 /* Zeroization.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

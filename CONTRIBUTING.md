@@ -20,7 +20,10 @@ label.
 
 ## Reporting Security Issues
 
-If you have discovered an issue with this code that could present a security hazard or wish to discuss a sensitive issue with our security team, please contact security@z.cash [security.asc](https://z.cash/gpg-pubkeys/security.asc). Key fingerprint = AF85 0445 546C 18B7 86F9 2C62 88FB 8B86 D8B5 A68C
+Please keep vulnerability reports private. For a critical vulnerability, create a new Signal group
+for the report with the contacts listed in the [Zcash security policy](https://github.com/zcash/.github/blob/main/SECURITY.md#receiving-disclosures).
+
+For all other vulnerabilities, [report privately to the swift-bip39 maintainers on GitHub](https://github.com/zcash/swift-bip39/security/advisories/new).
 
 ## Reporting Non Security Issues
 
